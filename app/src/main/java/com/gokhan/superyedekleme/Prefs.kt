@@ -49,4 +49,28 @@ object Prefs {
     fun clearLast(ctx: Context, key: String) {
         sp(ctx).edit().remove("last_$key").remove("count_$key").apply()
     }
+
+    fun getSet(ctx: Context, name: String, def: Set<String>): Set<String> =
+        HashSet(sp(ctx).getStringSet(name, def) ?: def)
+
+    fun putSet(ctx: Context, name: String, v: Set<String>) {
+        sp(ctx).edit().putStringSet(name, HashSet(v)).apply()
+    }
+
+    /** Zamanlanmış otomatik yedeğe dahil kategoriler. */
+    fun sched(ctx: Context): Set<String> = getSet(ctx, "sched", emptySet())
+
+    /** Anında yedeklenecek kategoriler (kişiler, mesajlar, arama). */
+    fun instant(ctx: Context): Set<String> = getSet(ctx, "instant", emptySet())
+
+    /** Google Drive'a gönder / gönderme. */
+    fun driveSend(ctx: Context): Boolean = sp(ctx).getBoolean("driveSend", true)
+    fun setDriveSend(ctx: Context, v: Boolean) {
+        sp(ctx).edit().putBoolean("driveSend", v).apply()
+    }
+
+    fun rootPath(ctx: Context): String? = sp(ctx).getString("rootPath", null)
+    fun setRootPath(ctx: Context, v: String?) {
+        sp(ctx).edit().putString("rootPath", v).apply()
+    }
 }

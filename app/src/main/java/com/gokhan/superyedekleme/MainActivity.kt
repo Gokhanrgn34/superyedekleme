@@ -38,7 +38,9 @@ class MainActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val content = Ui.screen(this, getString(R.string.app_name), false)
+        val content = Ui.screen(this, getString(R.string.app_name), false, R.drawable.ic_settings) {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
 
         // Hafıza çubuğu
         val bar = FrameLayout(this)

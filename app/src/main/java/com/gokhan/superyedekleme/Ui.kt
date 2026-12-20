@@ -72,7 +72,7 @@ object Ui {
         }
 
     /** Araç çubuğu + kaydırılabilir içerik alanı kurar, içerik kutusunu döndürür. */
-    fun screen(act: Activity, title: String, back: Boolean): LinearLayout {
+    fun screen(act: Activity, title: String, back: Boolean, actionIcon: Int = 0, onAction: (() -> Unit)? = null): LinearLayout {
         act.window.statusBarColor = BAR_DARK
         act.window.navigationBarColor = BG
 
@@ -93,7 +93,16 @@ object Ui {
             }
             bar.addView(iv, lp(act, dp(act, 28), dp(act, 28), r = 24))
         }
-        bar.addView(text(act, title, 22f))
+        bar.addView(text(act, title, 22f), LinearLayout.LayoutParams(0, WRAP, 1f))
+        if (actionIcon != 0 && onAction != null) {
+            val ai = ImageView(act).apply {
+                setImageResource(actionIcon)
+                setPadding(dp(act, 8), dp(act, 8), dp(act, 8), dp(act, 8))
+                background = ripple(rounded(0x00000000, 0f))
+                setOnClickListener { onAction() }
+            }
+            bar.addView(ai, LinearLayout.LayoutParams(dp(act, 44), dp(act, 44)))
+        }
         root.addView(bar, LinearLayout.LayoutParams(MATCH, dp(act, 56)))
 
         val content = LinearLayout(act).apply {

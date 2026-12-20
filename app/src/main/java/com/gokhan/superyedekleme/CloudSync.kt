@@ -36,9 +36,9 @@ object CloudSync {
             ?: parent.createDirectory(name)
             ?: throw IOException("Drive'da klasör oluşturulamadı: $name")
 
-    private fun put(ctx: Context, dir: DocumentFile, kids: Map<String, DocumentFile>, f: File): Boolean {
+    private fun put(ctx: Context, dir: DocumentFile, kids: Map<String, DocumentFile>, f: File, force: Boolean = false): Boolean {
         val old = kids[f.name]
-        if (old != null && !old.isDirectory && old.length() == f.length()) return false
+        if (!force && old != null && !old.isDirectory && old.length() == f.length()) return false
         old?.delete()
         val df = dir.createFile("application/octet-stream", f.name)
             ?: throw IOException("Drive dosyası oluşturulamadı: ${f.name}")
@@ -76,11 +76,22 @@ object CloudSync {
             .forEach { it.delete() }
     }
 
-    /** Seçili kategorileri önce yerele yedekler, sonra Drive klasörüne yükler. */
-    suspend fun backupToCloud(ctx: Context, keys: Collection<String>, p: Progress): String {
-        val root = root(ctx) ?: return "Google Drive klasörü seçili değil ya da yazılamıyor. Bulut yedekleme ekranından klasörü yeniden seç."
+    /**
+     * Seçili kategorileri yerele yedekler; [toCloud] açıksa Drive klasörüne de yükler.
+     * [instant] true ise yedek her zaman aynı "_anlik" dosyasının üzerine yazılır.
+     */
+    suspend fun backupToCloud(
+        ctx: Context,
+        keys: Collection<String>,
+        toCloud: Boolean = true,
+        instant: Boolean = false,
+        p: Progress
+    ): String {
+        val root = if (toCloud) {
+            root(ctx) ?: return "Google Drive klasörü seçili değil ya da yazılamıyor. Bulut yedekleme ekranından klasörü yeniden seç."
+        } else null
+        val top = root?.let { sub(it, APP_DIR) }
         val sb = StringBuilder()
-        val top = sub(root, APP_DIR)
         for (e in Engines.all.filter { it.key in keys }) {
             try {
                 if (!ctx.has(e.readPerms)) {
@@ -88,9 +99,15 @@ object CloudSync {
                     continue
                 }
                 p(0, 0, "${e.label} yedekleniyor...")
-                val target = Store.newTarget(ctx, e)
+                val target = if (instant && !e.folderBased) File(Store.dir(ctx, e), "${e.key}_anlik.${e.ext}")
+                else Store.newTarget(ctx, e)
                 val n = e.backup(ctx, target, p)
                 Prefs.setLast(ctx, e.key, System.currentTimeMillis(), n)
+                if (top == null) {
+                    if (!instant) Store.prune(ctx, e)
+                    sb.append("• ${e.label}: $n kayıt yedeklendi (yalnızca telefonda)\n")
+                    continue
+                }
                 val dir = sub(top, e.dirName)
                 if (e.folderBased) {
                     val c = Counter()
@@ -99,9 +116,13 @@ object CloudSync {
                 } else {
                     p(0, 0, "${e.label} Drive'a yükleniyor...")
                     val kids = HashMap<String, DocumentFile>()
-                    put(ctx, dir, kids, target)
+                    for (k in dir.listFiles()) {
+                        val kn = k.name
+                        if (kn != null) kids[kn] = k
+                    }
+                    put(ctx, dir, kids, target, force = instant)
                     pruneCloud(dir, e)
-                    Store.prune(ctx, e)
+                    if (!instant) Store.prune(ctx, e)
                     sb.append("• ${e.label}: $n kayıt Drive'a yüklendi\n")
                 }
             } catch (ex: CancellationException) {
@@ -110,7 +131,8 @@ object CloudSync {
                 sb.append("• ${e.label}: HATA — ${ex.message ?: ex.javaClass.simpleName}\n")
             }
         }
-        val out = (Store.fmtDate(System.currentTimeMillis()) + "\n" + sb).trim()
+        val mode = if (instant) "Anında yedek" else if (toCloud) "Yedek + Drive" else "Yedek"
+        val out = (Store.fmtDate(System.currentTimeMillis()) + " · " + mode + "\n" + sb).trim()
         Prefs.setLastRun(ctx, out)
         return out
     }

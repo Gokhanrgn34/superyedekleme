@@ -18,10 +18,20 @@ object Store {
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else ctx.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
-    fun root(ctx: Context): File {
+    fun defaultRoot(ctx: Context): File {
         val base = if (hasFullAccess(ctx)) Environment.getExternalStorageDirectory()
         else (ctx.getExternalFilesDir(null) ?: ctx.filesDir)
-        val r = File(base, "Yedek/SuperYedekleme")
+        return File(base, "Yedek/SuperYedekleme")
+    }
+
+    fun root(ctx: Context): File {
+        val custom = Prefs.rootPath(ctx)
+        if (custom != null && hasFullAccess(ctx)) {
+            val f = File(custom)
+            f.mkdirs()
+            if (f.isDirectory && f.canWrite()) return f
+        }
+        val r = defaultRoot(ctx)
         r.mkdirs()
         return r
     }
