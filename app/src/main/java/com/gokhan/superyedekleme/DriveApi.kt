@@ -17,7 +17,7 @@ import java.net.URL
 import java.net.URLEncoder
 
 /** Google Drive REST API istemcisi (drive.file izni: uygulamanın kendi oluşturduğu klasör/dosyalar). */
-class DriveApi(private val ctx: Context) {
+class DriveApi(private val ctx: Context) : Remote {
 
     class Item(val id: String, val name: String, val isDir: Boolean, val size: Long)
 
@@ -91,10 +91,13 @@ class DriveApi(private val ctx: Context) {
         }
     }
 
+    override fun top(create: Boolean): String? =
+        if (create) findOrCreateDir("root", Prefs.driveFolder(ctx)) else findDir("root", Prefs.driveFolder(ctx))
+
     private fun esc(s: String): String = s.replace("\\", "\\\\").replace("'", "\\'")
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
-    fun list(parentId: String): List<Item> {
+    override fun list(parentId: String): List<Item> {
         val out = ArrayList<Item>()
         var page: String? = null
         do {
@@ -118,23 +121,23 @@ class DriveApi(private val ctx: Context) {
         return out
     }
 
-    fun findDir(parentId: String, name: String): String? {
+    override fun findDir(parentId: String, name: String): String? {
         val q = "'${esc(parentId)}' in parents and name='${esc(name)}' and mimeType='$FOLDER' and trashed=false"
         val url = "$API/files?q=${enc(q)}&fields=${enc("files(id)")}&pageSize=1"
         val arr = JSONObject(json("GET", url, null)).optJSONArray("files") ?: return null
         return if (arr.length() > 0) arr.getJSONObject(0).getString("id") else null
     }
 
-    fun createDir(parentId: String, name: String): String {
+    override fun createDir(parentId: String, name: String): String {
         val body = JSONObject().put("name", name).put("mimeType", FOLDER)
             .put("parents", JSONArray().put(parentId)).toString()
         return JSONObject(json("POST", "$API/files?fields=id", body)).getString("id")
     }
 
-    fun findOrCreateDir(parentId: String, name: String): String =
+    override fun findOrCreateDir(parentId: String, name: String): String =
         findDir(parentId, name) ?: createDir(parentId, name)
 
-    fun upload(parentId: String, f: File, existingId: String?) = withAuth {
+    override fun upload(parentId: String, f: File, existingId: String?): Unit = withAuth {
         val meta = if (existingId == null) {
             JSONObject().put("name", f.name).put("parents", JSONArray().put(parentId)).toString()
         } else "{}"
@@ -168,7 +171,7 @@ class DriveApi(private val ctx: Context) {
         }
     }
 
-    fun download(id: String, out: File) = withAuth {
+    override fun download(id: String, out: File): Unit = withAuth {
         out.parentFile?.mkdirs()
         val c = open("GET", "$API/files/$id?alt=media")
         try {
@@ -180,7 +183,7 @@ class DriveApi(private val ctx: Context) {
         }
     }
 
-    fun delete(id: String) {
+    override fun delete(id: String) {
         withAuth {
             val c = open("DELETE", "$API/files/$id")
             try {

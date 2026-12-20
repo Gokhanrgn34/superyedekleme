@@ -1,6 +1,7 @@
 package com.gokhan.superyedekleme
 
 import android.content.Context
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import java.io.File
 
@@ -16,12 +17,23 @@ object CloudSync {
         var seen = 0
     }
 
+    fun remote(ctx: Context): Remote = if (Prefs.cloudMode(ctx) == "google") DriveApi(ctx) else SafRemote(ctx)
+
+    /** Bulut hedefi kullanıma hazır mı? */
+    fun ready(ctx: Context): Boolean =
+        if (Prefs.cloudMode(ctx) == "google") DriveApi.signedIn(ctx) else Prefs.cloudUri(ctx) != null
+
     fun status(ctx: Context): String {
-        val a = DriveApi.account(ctx) ?: return "Google hesabı seçilmedi"
-        return "${a.email ?: "Google hesabı"}  →  Drive / ${Prefs.driveFolder(ctx)}"
+        if (Prefs.cloudMode(ctx) == "google") {
+            val a = DriveApi.account(ctx) ?: return "Google hesabı seçilmedi"
+            return "${a.email ?: "Google hesabı"}  →  Drive / ${Prefs.driveFolder(ctx)}"
+        }
+        val u = Prefs.cloudUri(ctx) ?: return "Drive klasörü seçilmedi"
+        val n = DocumentFile.fromTreeUri(ctx, u)?.name
+        return if (n == null) "Seçili Drive klasörüne erişilemiyor" else "Drive klasörü: $n"
     }
 
-    private fun uploadTree(d: DriveApi, local: File, dirId: String, st: Counter, p: Progress) {
+    private fun uploadTree(d: Remote, local: File, dirId: String, st: Counter, p: Progress) {
         val kids = d.list(dirId).associateBy { it.name }
         for (f in (local.listFiles() ?: emptyArray()).sortedBy { it.name }) {
             if (f.isDirectory) {
@@ -40,7 +52,7 @@ object CloudSync {
         }
     }
 
-    private fun pruneCloud(d: DriveApi, dirId: String, e: Engine) {
+    private fun pruneCloud(d: Remote, dirId: String, e: Engine) {
         d.list(dirId)
             .filter { !it.isDir && it.name.startsWith(e.key + "_") && it.name != "${e.key}_anlik.${e.ext}" }
             .sortedByDescending { it.name }
@@ -59,13 +71,13 @@ object CloudSync {
         instant: Boolean = false,
         p: Progress
     ): String {
-        var drive: DriveApi? = null
+        var drive: Remote? = null
         var top: String? = null
         var cloudError: String? = null
         if (toCloud) {
             try {
-                drive = DriveApi(ctx)
-                top = drive.findOrCreateDir("root", Prefs.driveFolder(ctx))
+                drive = remote(ctx)
+                top = drive.top(true)
             } catch (ex: CancellationException) {
                 throw ex
             } catch (ex: Exception) {
@@ -116,7 +128,7 @@ object CloudSync {
         return out
     }
 
-    private fun downloadTree(d: DriveApi, dirId: String, local: File, c: Counter, p: Progress) {
+    private fun downloadTree(d: Remote, dirId: String, local: File, c: Counter, p: Progress) {
         for (k in d.list(dirId)) {
             val out = File(local, k.name)
             if (k.isDir) {
@@ -133,12 +145,16 @@ object CloudSync {
     /** Drive'daki en yeni yedekleri telefondaki yedek klasörüne indirir (sonra kategori ekranından geri yüklenir). */
     suspend fun downloadFromCloud(ctx: Context, p: Progress): String {
         val d = try {
-            DriveApi(ctx)
+            remote(ctx)
         } catch (ex: Exception) {
             return ex.message ?: "Google hesabı seçili değil."
         }
-        val top = d.findDir("root", Prefs.driveFolder(ctx))
-            ?: return "Drive'ında '${Prefs.driveFolder(ctx)}' klasörü bulunamadı. Önce buluta yedek almalısın."
+        val topId: String? = try {
+            d.top(false)
+        } catch (ex: Exception) {
+            return ex.message ?: "Drive klasörüne erişilemedi."
+        }
+        val top: String = topId ?: return "Drive'da yedek klasörü bulunamadı. Önce buluta yedek almalısın."
         val sb = StringBuilder()
         for (e in Engines.all) {
             val dirId = d.findDir(top, e.dirName) ?: continue

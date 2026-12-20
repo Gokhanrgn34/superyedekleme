@@ -2,6 +2,7 @@ package com.gokhan.superyedekleme
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -14,11 +15,13 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.Scope
+import androidx.documentfile.provider.DocumentFile
 import com.google.android.gms.common.api.ApiException
 
 /** Google Drive: hesap seçimi, Drive klasör adı, şimdi yükle, buluttan indir. */
 class CloudActivity : BaseActivity() {
     private lateinit var accountTv: TextView
+    private lateinit var statusTv: TextView
     private lateinit var folderTv: TextView
     private lateinit var lastTv: TextView
     private lateinit var signBtn: android.widget.Button
@@ -28,6 +31,8 @@ class CloudActivity : BaseActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
             try {
                 val acc = GoogleSignIn.getSignedInAccountFromIntent(res.data).getResult(ApiException::class.java)
+                Prefs.setCloudMode(this, "google")
+                Scheduler.reschedule(this)
                 toast("Giriş yapıldı: ${acc.email}")
                 refresh()
                 testConnection()
@@ -43,18 +48,77 @@ class CloudActivity : BaseActivity() {
             }
         }
 
+    private val folderPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) onFolderPicked(uri)
+        }
+
+    private fun onFolderPicked(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (e: Exception) {
+            toast("Klasör izni kalıcı yapılamadı: ${e.message}")
+        }
+        val d = DocumentFile.fromTreeUri(this, uri)
+        if (d == null || !d.canWrite()) {
+            info(
+                "Klasör yazılamıyor",
+                "Seçtiğin klasöre yazılamıyor. Sol üst menüden \"Drive\"ı seçip kendi Drive'ında bir klasör aç (ör. SüperYedek) ve \"Bu klasörü kullan\"a bas."
+            )
+            return
+        }
+        Prefs.setCloudUri(this, uri)
+        Prefs.setCloudMode(this, "saf")
+        Scheduler.reschedule(this)
+        refresh()
+        toast("Drive klasörü seçildi: ${d.name}")
+    }
+
+    private fun pickDriveFolder() {
+        val hasDrive = packageManager.resolveContentProvider("com.google.android.apps.docs.storage", 0) != null
+        if (!hasDrive) {
+            info(
+                "Google Drive uygulaması yok",
+                "Telefonda Google Drive uygulaması kurulu görünmüyor. Play Store'dan Google Drive'ı kur, hesabınla giriş yap, sonra tekrar dene."
+            )
+            return
+        }
+        folderPicker.launch(null)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val content = Ui.screen(this, "Bulut yedekleme", true)
 
-        content.addView(section("1) Google hesabı"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 4, b = 6))
+        content.addView(section("1) Drive klasörü seç (kolay yöntem)"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 4, b = 6))
+        statusTv = Ui.text(this, "", 16f)
+        content.addView(statusTv, Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, b = 8))
+        content.addView(Ui.button(this, "Drive'da klasör seç") { pickDriveFolder() }, Ui.lp(this, Ui.MATCH, Ui.WRAP))
+        content.addView(
+            Ui.text(
+                this,
+                "Açılan pencerede sol üstteki menüden \"Drive\"ı seç. Birden fazla hesabın varsa Drive'ın kendi ekranında hesabını seçersin. " +
+                    "Sonra bir klasör aç ya da yeni klasör oluştur ve \"Bu klasörü kullan\"a bas. Seçtiğin klasör sen değiştirmedikçe kalır. Hiçbir kurulum gerekmez.",
+                12f, Ui.GRAY
+            ),
+            Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, t = 6, b = 20)
+        )
+
+        content.addView(section("Gelişmiş (gerekmez): Google hesabıyla doğrudan giriş"), Ui.lp(this, Ui.MATCH, Ui.WRAP, b = 6))
+        content.addView(
+            Ui.text(this, "Bunun için Google Cloud kaydı gerekir. Kolay yöntem çalışıyorsa bu bölümü kullanma.", 12f, Ui.GRAY),
+            Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, b = 8)
+        )
         accountTv = Ui.text(this, "", 16f)
         content.addView(accountTv, Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, b = 8))
         signBtn = Ui.button(this, "Google hesabı seç") { signIn() }
         content.addView(signBtn, Ui.lp(this, Ui.MATCH, Ui.WRAP))
         content.addView(Ui.button(this, "Çıkış yap") { signOut() }, Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 10))
 
-        content.addView(section("2) Drive klasörü"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 20, b = 6))
+        content.addView(section("Google hesabı ile Drive klasör adı"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 20, b = 6))
         folderTv = Ui.text(this, "", 16f)
         content.addView(folderTv, Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, b = 8))
         content.addView(Ui.button(this, "Klasör adını değiştir") { renameFolder() }, Ui.lp(this, Ui.MATCH, Ui.WRAP))
@@ -72,7 +136,7 @@ class CloudActivity : BaseActivity() {
             Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, t = 6, b = 16)
         )
 
-        content.addView(section("3) Şimdi buluta yedekle"), Ui.lp(this, Ui.MATCH, Ui.WRAP, b = 4))
+        content.addView(section("2) Şimdi buluta yedekle"), Ui.lp(this, Ui.MATCH, Ui.WRAP, b = 4))
         val chosen = Prefs.cats(this).toMutableSet()
         for (e in Engines.all) {
             val cb = CheckBox(this).apply {
@@ -92,7 +156,7 @@ class CloudActivity : BaseActivity() {
             Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 12)
         )
 
-        content.addView(section("4) Otomatik ve anında yedek"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 20, b = 6))
+        content.addView(section("3) Otomatik ve anında yedek"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 20, b = 6))
         content.addView(
             Ui.text(this, "Saatli otomatik yedek, anında yedek ve Drive'a gönder/gönderme seçenekleri Ayarlar ekranında.", 13f, Ui.GRAY),
             Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, b = 8)
@@ -116,6 +180,7 @@ class CloudActivity : BaseActivity() {
 
     private fun refresh() {
         val a = DriveApi.account(this)
+        statusTv.text = CloudSync.status(this)
         accountTv.text = if (a == null) "Giriş yapılmadı" else "Hesap: ${a.email ?: "Google hesabı"}"
         signBtn.text = (if (a == null) "Google hesabı seç" else "Hesabı değiştir").uppercase(Store.TR)
         folderTv.text = "Drive klasörü: ${Prefs.driveFolder(this)}"
@@ -183,9 +248,8 @@ class CloudActivity : BaseActivity() {
             return
         }
         runJob("Drive bağlantısı deneniyor") { _ ->
-            val d = DriveApi(applicationContext)
-            d.findOrCreateDir("root", Prefs.driveFolder(applicationContext))
-            "Bağlantı tamam. Drive'ında \"${Prefs.driveFolder(applicationContext)}\" klasörü hazır.\n\n${CloudSync.status(applicationContext)}"
+            CloudSync.remote(applicationContext).top(true)
+            "Bağlantı tamam.\n\n${CloudSync.status(applicationContext)}"
         }
     }
 
@@ -198,8 +262,8 @@ class CloudActivity : BaseActivity() {
     }
 
     private fun backupNow() {
-        if (!DriveApi.signedIn(this)) {
-            info("Önce giriş yap", "Önce Google hesabınla giriş yapmalısın.")
+        if (!CloudSync.ready(this)) {
+            info("Önce Drive klasörü seç", "Önce \"Drive'da klasör seç\" ile yedeklerin konacağı Drive klasörünü seçmelisin.")
             return
         }
         if (Prefs.cats(this).isEmpty()) {
@@ -216,8 +280,8 @@ class CloudActivity : BaseActivity() {
     }
 
     private fun downloadNow() {
-        if (!DriveApi.signedIn(this)) {
-            info("Önce giriş yap", "Önce Google hesabınla giriş yapmalısın.")
+        if (!CloudSync.ready(this)) {
+            info("Önce Drive klasörü seç", "Önce \"Drive'da klasör seç\" ile yedeklerin konacağı Drive klasörünü seçmelisin.")
             return
         }
         withStorage {

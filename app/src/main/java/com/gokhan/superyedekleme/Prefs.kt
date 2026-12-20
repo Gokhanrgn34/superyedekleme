@@ -79,4 +79,10 @@ object Prefs {
     fun setDriveFolder(ctx: Context, v: String) {
         sp(ctx).edit().putString("driveFolder", v).apply()
     }
+
+    /** "saf": Drive klasörü dosya seçiciyle (kurulum gerektirmez); "google": Google hesabıyla doğrudan API. */
+    fun cloudMode(ctx: Context): String = sp(ctx).getString("cloudMode", "saf") ?: "saf"
+    fun setCloudMode(ctx: Context, v: String) {
+        sp(ctx).edit().putString("cloudMode", v).apply()
+    }
 }
