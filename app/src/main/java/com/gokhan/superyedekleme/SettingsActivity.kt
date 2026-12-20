@@ -125,18 +125,12 @@ class SettingsActivity : BaseActivity() {
             },
             Ui.lp(this, full, wrap, l = 4, r = 4, b = 6)
         )
-        val driveName = CloudSync.folderName(this)
         content.addView(
-            Ui.text(
-                this,
-                if (Prefs.cloudUri(this) == null) "Drive klasörü seçilmedi"
-                else "Drive klasörü: ${driveName ?: "erişilemiyor"}",
-                14f, Color.WHITE
-            ),
+            Ui.text(this, CloudSync.status(this), 14f, Color.WHITE),
             Ui.lp(this, full, wrap, l = 4, b = 6)
         )
         content.addView(
-            Ui.button(this, "Drive klasörünü seç / bulut ekranı") {
+            Ui.button(this, "Google hesabı ve Drive klasörü") {
                 startActivity(Intent(this, CloudActivity::class.java))
             },
             Ui.lp(this, full, wrap)

@@ -1,18 +1,14 @@
 package com.gokhan.superyedekleme
 
 import android.content.Context
-import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.CancellationException
 import java.io.File
-import java.io.IOException
 
 /**
- * Google Drive yedekleme. Kullanıcı bir kez Drive içinden klasör seçer (Android'in dosya seçicisi,
- * Google Drive uygulaması kuruluyken Drive'ı gösterir). Uygulama bu klasöre yazma iznini kalıcı saklar,
- * böylece otomatik yedek de arka planda aynı klasöre yükleyebilir. Ayrı bir Google API anahtarı gerekmez.
+ * Google Drive yedekleme. Kullanıcı Google hesabıyla giriş yapar; uygulama Drive'ında ("Drive'ım" altında)
+ * seçilen adda bir klasör açar ve yedekleri onun içine yükler.
  */
 object CloudSync {
-    private const val APP_DIR = "SuperYedekleme"
     private const val KEEP_CLOUD = 7
 
     class Counter {
@@ -20,64 +16,40 @@ object CloudSync {
         var seen = 0
     }
 
-    fun root(ctx: Context): DocumentFile? {
-        val u = Prefs.cloudUri(ctx) ?: return null
-        val d = DocumentFile.fromTreeUri(ctx, u) ?: return null
-        return if (d.exists() && d.canWrite()) d else null
+    fun status(ctx: Context): String {
+        val a = DriveApi.account(ctx) ?: return "Google hesabı seçilmedi"
+        return "${a.email ?: "Google hesabı"}  →  Drive / ${Prefs.driveFolder(ctx)}"
     }
 
-    fun folderName(ctx: Context): String? {
-        val u = Prefs.cloudUri(ctx) ?: return null
-        return DocumentFile.fromTreeUri(ctx, u)?.name
-    }
-
-    private fun sub(parent: DocumentFile, name: String): DocumentFile =
-        parent.listFiles().firstOrNull { it.isDirectory && it.name == name }
-            ?: parent.createDirectory(name)
-            ?: throw IOException("Drive'da klasör oluşturulamadı: $name")
-
-    private fun put(ctx: Context, dir: DocumentFile, kids: Map<String, DocumentFile>, f: File, force: Boolean = false): Boolean {
-        val old = kids[f.name]
-        if (!force && old != null && !old.isDirectory && old.length() == f.length()) return false
-        old?.delete()
-        val df = dir.createFile("application/octet-stream", f.name)
-            ?: throw IOException("Drive dosyası oluşturulamadı: ${f.name}")
-        val os = ctx.contentResolver.openOutputStream(df.uri, "w")
-            ?: throw IOException("Drive dosyasına yazılamadı: ${f.name}")
-        os.use { o -> f.inputStream().use { it.copyTo(o, 256 * 1024) } }
-        return true
-    }
-
-    private fun uploadTree(ctx: Context, local: File, dir: DocumentFile, st: Counter, p: Progress) {
-        val kids = HashMap<String, DocumentFile>()
-        for (k in dir.listFiles()) {
-            val n = k.name
-            if (n != null) kids[n] = k
-        }
+    private fun uploadTree(d: DriveApi, local: File, dirId: String, st: Counter, p: Progress) {
+        val kids = d.list(dirId).associateBy { it.name }
         for (f in (local.listFiles() ?: emptyArray()).sortedBy { it.name }) {
             if (f.isDirectory) {
-                val existing = kids[f.name]
-                val sd = if (existing != null && existing.isDirectory) existing
-                else dir.createDirectory(f.name) ?: throw IOException("Drive'da klasör oluşturulamadı: ${f.name}")
-                uploadTree(ctx, f, sd, st, p)
+                val ex = kids[f.name]
+                val sid = if (ex != null && ex.isDir) ex.id else d.createDir(dirId, f.name)
+                uploadTree(d, f, sid, st, p)
             } else {
-                if (put(ctx, dir, kids, f)) st.uploaded++
+                val old = kids[f.name]
+                if (!(old != null && !old.isDir && old.size == f.length())) {
+                    d.upload(dirId, f, old?.id)
+                    st.uploaded++
+                }
                 st.seen++
                 if (st.seen % 3 == 0) p(st.seen, 0, "Drive'a yükleniyor: ${f.name}")
             }
         }
     }
 
-    private fun pruneCloud(dir: DocumentFile, e: Engine) {
-        dir.listFiles()
-            .filter { it.isFile && (it.name ?: "").startsWith(e.key + "_") }
-            .sortedByDescending { it.name ?: "" }
+    private fun pruneCloud(d: DriveApi, dirId: String, e: Engine) {
+        d.list(dirId)
+            .filter { !it.isDir && it.name.startsWith(e.key + "_") && it.name != "${e.key}_anlik.${e.ext}" }
+            .sortedByDescending { it.name }
             .drop(KEEP_CLOUD)
-            .forEach { it.delete() }
+            .forEach { d.delete(it.id) }
     }
 
     /**
-     * Seçili kategorileri yerele yedekler; [toCloud] açıksa Drive klasörüne de yükler.
+     * Seçili kategorileri yerele yedekler; [toCloud] açıksa Google Drive'a da yükler.
      * [instant] true ise yedek her zaman aynı "_anlik" dosyasının üzerine yazılır.
      */
     suspend fun backupToCloud(
@@ -87,11 +59,23 @@ object CloudSync {
         instant: Boolean = false,
         p: Progress
     ): String {
-        val root = if (toCloud) {
-            root(ctx) ?: return "Google Drive klasörü seçili değil ya da yazılamıyor. Bulut yedekleme ekranından klasörü yeniden seç."
-        } else null
-        val top = root?.let { sub(it, APP_DIR) }
+        var drive: DriveApi? = null
+        var top: String? = null
+        var cloudError: String? = null
+        if (toCloud) {
+            try {
+                drive = DriveApi(ctx)
+                top = drive.findOrCreateDir("root", Prefs.driveFolder(ctx))
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                cloudError = ex.message ?: ex.javaClass.simpleName
+                drive = null
+                top = null
+            }
+        }
         val sb = StringBuilder()
+        if (cloudError != null) sb.append("Drive'a bağlanılamadı ($cloudError). Yedekler yalnızca telefonda tutuldu.\n")
         for (e in Engines.all.filter { it.key in keys }) {
             try {
                 if (!ctx.has(e.readPerms)) {
@@ -103,26 +87,21 @@ object CloudSync {
                 else Store.newTarget(ctx, e)
                 val n = e.backup(ctx, target, p)
                 Prefs.setLast(ctx, e.key, System.currentTimeMillis(), n)
-                if (top == null) {
-                    if (!instant) Store.prune(ctx, e)
+                if (!instant) Store.prune(ctx, e)
+                if (drive == null || top == null) {
                     sb.append("• ${e.label}: $n kayıt yedeklendi (yalnızca telefonda)\n")
                     continue
                 }
-                val dir = sub(top, e.dirName)
+                val dirId = drive.findOrCreateDir(top, e.dirName)
                 if (e.folderBased) {
                     val c = Counter()
-                    uploadTree(ctx, target, dir, c, p)
+                    uploadTree(drive, target, dirId, c, p)
                     sb.append("• ${e.label}: $n öğe, ${c.uploaded} yeni dosya Drive'a yüklendi\n")
                 } else {
                     p(0, 0, "${e.label} Drive'a yükleniyor...")
-                    val kids = HashMap<String, DocumentFile>()
-                    for (k in dir.listFiles()) {
-                        val kn = k.name
-                        if (kn != null) kids[kn] = k
-                    }
-                    put(ctx, dir, kids, target, force = instant)
-                    pruneCloud(dir, e)
-                    if (!instant) Store.prune(ctx, e)
+                    val old = drive.list(dirId).firstOrNull { !it.isDir && it.name == target.name }
+                    drive.upload(dirId, target, old?.id)
+                    pruneCloud(drive, dirId, e)
                     sb.append("• ${e.label}: $n kayıt Drive'a yüklendi\n")
                 }
             } catch (ex: CancellationException) {
@@ -137,51 +116,48 @@ object CloudSync {
         return out
     }
 
-    private fun copyDoc(ctx: Context, doc: DocumentFile, out: File) {
-        out.parentFile?.mkdirs()
-        val input = ctx.contentResolver.openInputStream(doc.uri) ?: throw IOException("Drive dosyası okunamadı: ${doc.name}")
-        input.use { i -> out.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
-    }
-
-    private fun downloadTree(ctx: Context, dir: DocumentFile, local: File, c: Counter, p: Progress) {
-        for (k in dir.listFiles()) {
-            val n = k.name ?: continue
-            val out = File(local, n)
-            if (k.isDirectory) {
+    private fun downloadTree(d: DriveApi, dirId: String, local: File, c: Counter, p: Progress) {
+        for (k in d.list(dirId)) {
+            val out = File(local, k.name)
+            if (k.isDir) {
                 out.mkdirs()
-                downloadTree(ctx, k, out, c, p)
-            } else if (!(out.exists() && out.length() == k.length())) {
-                copyDoc(ctx, k, out)
+                downloadTree(d, k.id, out, c, p)
+            } else if (!(out.exists() && out.length() == k.size)) {
+                d.download(k.id, out)
                 c.uploaded++
-                if (c.uploaded % 3 == 0) p(c.uploaded, 0, "İndiriliyor: $n")
+                if (c.uploaded % 3 == 0) p(c.uploaded, 0, "İndiriliyor: ${k.name}")
             }
         }
     }
 
     /** Drive'daki en yeni yedekleri telefondaki yedek klasörüne indirir (sonra kategori ekranından geri yüklenir). */
     suspend fun downloadFromCloud(ctx: Context, p: Progress): String {
-        val root = root(ctx) ?: return "Google Drive klasörü seçili değil ya da okunamıyor."
-        val top = root.listFiles().firstOrNull { it.isDirectory && it.name == APP_DIR }
-            ?: return "Seçtiğin Drive klasöründe '$APP_DIR' klasörü bulunamadı. Önce buluta yedek almalısın."
+        val d = try {
+            DriveApi(ctx)
+        } catch (ex: Exception) {
+            return ex.message ?: "Google hesabı seçili değil."
+        }
+        val top = d.findDir("root", Prefs.driveFolder(ctx))
+            ?: return "Drive'ında '${Prefs.driveFolder(ctx)}' klasörü bulunamadı. Önce buluta yedek almalısın."
         val sb = StringBuilder()
         for (e in Engines.all) {
-            val dir = top.listFiles().firstOrNull { it.isDirectory && it.name == e.dirName } ?: continue
+            val dirId = d.findDir(top, e.dirName) ?: continue
             try {
                 p(0, 0, "${e.label} indiriliyor...")
                 val local = Store.dir(ctx, e)
                 if (e.folderBased) {
                     val c = Counter()
-                    downloadTree(ctx, dir, local, c, p)
+                    downloadTree(d, dirId, local, c, p)
                     sb.append("• ${e.label}: ${c.uploaded} yeni dosya indirildi\n")
                 } else {
-                    val newest = dir.listFiles()
-                        .filter { it.isFile && (it.name ?: "").endsWith("." + e.ext) }
-                        .maxByOrNull { it.name ?: "" }
+                    val newest = d.list(dirId)
+                        .filter { !it.isDir && it.name.endsWith("." + e.ext) }
+                        .maxByOrNull { it.name }
                     if (newest == null) {
                         sb.append("• ${e.label}: bulutta yedek yok\n")
                     } else {
-                        val out = File(local, newest.name ?: "${e.key}_bulut.${e.ext}")
-                        if (!out.exists()) copyDoc(ctx, newest, out)
+                        val out = File(local, newest.name)
+                        if (!out.exists()) d.download(newest.id, out)
                         sb.append("• ${e.label}: ${out.name} indirildi\n")
                     }
                 }

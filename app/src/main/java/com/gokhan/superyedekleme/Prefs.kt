@@ -73,4 +73,10 @@ object Prefs {
     fun setRootPath(ctx: Context, v: String?) {
         sp(ctx).edit().putString("rootPath", v).apply()
     }
+
+    /** Drive'da açılacak klasörün adı. */
+    fun driveFolder(ctx: Context): String = sp(ctx).getString("driveFolder", "SüperYedekleme") ?: "SüperYedekleme"
+    fun setDriveFolder(ctx: Context, v: String) {
+        sp(ctx).edit().putString("driveFolder", v).apply()
+    }
 }

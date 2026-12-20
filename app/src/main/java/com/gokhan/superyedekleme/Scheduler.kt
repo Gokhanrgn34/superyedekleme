@@ -37,8 +37,8 @@ object Scheduler {
     /** En az bir kategori ve en az bir saat seçili mi? */
     fun active(ctx: Context): Boolean = Prefs.sched(ctx).isNotEmpty() && Prefs.times(ctx).isNotEmpty()
 
-    /** Drive'a gönderme açık ve klasör seçili mi? */
-    fun cloudOn(ctx: Context): Boolean = Prefs.driveSend(ctx) && Prefs.cloudUri(ctx) != null
+    /** Drive'a gönderme açık ve Google hesabı girişli mi? */
+    fun cloudOn(ctx: Context): Boolean = Prefs.driveSend(ctx) && DriveApi.signedIn(ctx)
 
     fun nextDelayMs(times: Set<String>): Long? {
         if (times.isEmpty()) return null
