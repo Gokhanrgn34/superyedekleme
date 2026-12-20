@@ -93,7 +93,7 @@ object Scheduler {
         val b = Constraints.Builder()
         for (u in uris) b.addContentUriTrigger(u, true)
         b.setTriggerContentUpdateDelay(20, TimeUnit.SECONDS)
-        b.setTriggerMaxContentDelay(2, TimeUnit.MINUTES)
+        b.setTriggerContentMaxDelay(2, TimeUnit.MINUTES)
         val req = OneTimeWorkRequestBuilder<InstantWorker>()
             .setConstraints(b.build())
             .setInputData(Data.Builder().putString("slot", name).build())
