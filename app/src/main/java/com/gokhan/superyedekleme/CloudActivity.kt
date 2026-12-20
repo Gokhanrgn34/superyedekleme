@@ -12,6 +12,8 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.Scope
 import com.google.android.gms.common.api.ApiException
 
 /** Google Drive: hesap seçimi, Drive klasör adı, şimdi yükle, buluttan indir. */
@@ -19,6 +21,8 @@ class CloudActivity : BaseActivity() {
     private lateinit var accountTv: TextView
     private lateinit var folderTv: TextView
     private lateinit var lastTv: TextView
+    private lateinit var signBtn: android.widget.Button
+    private var prevEmail: String? = null
 
     private val signInLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -28,7 +32,7 @@ class CloudActivity : BaseActivity() {
                 refresh()
                 testConnection()
             } catch (e: ApiException) {
-                refresh()
+                restorePrevious()
                 if (e.statusCode == 12501) return@registerForActivityResult // kullanıcı vazgeçti
                 val hint = when (e.statusCode) {
                     10, 12500 -> "Google giriş ayarı (OAuth istemcisi) eksik veya yanlış. README'deki \"Google Drive kurulumu\" adımlarını yap: paket adı com.gokhan.superyedekleme ve SHA-1 parmak izi ile bir Android OAuth istemcisi oluşturulmalı."
@@ -46,7 +50,8 @@ class CloudActivity : BaseActivity() {
         content.addView(section("1) Google hesabı"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 4, b = 6))
         accountTv = Ui.text(this, "", 16f)
         content.addView(accountTv, Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, b = 8))
-        content.addView(Ui.button(this, "Google hesabı seç / değiştir") { signIn() }, Ui.lp(this, Ui.MATCH, Ui.WRAP))
+        signBtn = Ui.button(this, "Google hesabı seç") { signIn() }
+        content.addView(signBtn, Ui.lp(this, Ui.MATCH, Ui.WRAP))
         content.addView(Ui.button(this, "Çıkış yap") { signOut() }, Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 10))
 
         content.addView(section("2) Drive klasörü"), Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 20, b = 6))
@@ -112,17 +117,35 @@ class CloudActivity : BaseActivity() {
     private fun refresh() {
         val a = DriveApi.account(this)
         accountTv.text = if (a == null) "Giriş yapılmadı" else "Hesap: ${a.email ?: "Google hesabı"}"
+        signBtn.text = (if (a == null) "Google hesabı seç" else "Hesabı değiştir").uppercase(Store.TR)
         folderTv.text = "Drive klasörü: ${Prefs.driveFolder(this)}"
         lastTv.text = "Son yedekleme işlemi:\n" + Prefs.lastRun(this)
     }
 
     // ------------------------------------------------------------------ hesap
     private fun signIn() {
+        prevEmail = DriveApi.account(this)?.email
         val client = GoogleSignIn.getClient(this, DriveApi.signInOptions())
-        // Önce çıkış yap ki hesap seçme ekranı her zaman çıksın.
+        // Hesap seçme ekranı çıksın diye eski oturum kapatılır; vazgeçilirse/başarısız olursa eski hesap geri yüklenir.
         client.signOut().addOnCompleteListener {
             signInLauncher.launch(client.signInIntent)
         }
+    }
+
+    /** Hesap değiştirme başarısız/iptal olduysa önceki hesabı sessizce geri getirir. */
+    private fun restorePrevious() {
+        val prev = prevEmail
+        prevEmail = null
+        if (prev == null || DriveApi.signedIn(this)) {
+            refresh()
+            return
+        }
+        val opts = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail()
+            .requestScopes(Scope(DriveApi.SCOPE))
+            .setAccountName(prev)
+            .build()
+        GoogleSignIn.getClient(this, opts).silentSignIn().addOnCompleteListener { refresh() }
     }
 
     private fun signOut() {
