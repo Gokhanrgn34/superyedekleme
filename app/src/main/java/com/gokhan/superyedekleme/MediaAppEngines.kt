@@ -13,6 +13,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.MediaStore.Images.Media as M
 import android.util.JsonWriter
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -35,7 +36,6 @@ class PhotosEngine : Engine("fotograflar", "Fotoğraflar", "Fotoğraflar", "Foto
             ?.use { it.count } ?: 0
 
     override suspend fun backup(ctx: Context, dest: File, p: Progress): Int {
-        val M = MediaStore.Images.Media
         val proj = arrayOf(M._ID, M.DISPLAY_NAME, M.RELATIVE_PATH, M.SIZE, M.DATE_MODIFIED)
         var n = 0
         var copied = 0
@@ -76,7 +76,6 @@ class PhotosEngine : Engine("fotograflar", "Fotoğraflar", "Fotoğraflar", "Foto
     }
 
     override suspend fun restore(ctx: Context, src: File, p: Progress): RestoreResult {
-        val M = MediaStore.Images.Media
         val cr = ctx.contentResolver
         val have = HashSet<String>()
         cr.query(imgUri, arrayOf(M.DISPLAY_NAME, M.RELATIVE_PATH), null, null, null)?.use { c ->

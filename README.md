@@ -1,5 +1,7 @@
 # Süper Yedekleme
 
+Bu uygulama Gökhan Ergün tarafından yapılmıştır.
+
 Android yedekleme uygulaması: uygulamalar, mesajlar, kişiler, arama kayıtları, takvim ve fotoğrafları
 yedekler / geri yükler, Google Drive'a yükler ve seçilen saatlerde otomatik çalışır.
 

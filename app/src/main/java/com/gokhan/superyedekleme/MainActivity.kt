@@ -121,6 +121,10 @@ class MainActivity : BaseActivity() {
             card.addView(row, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         }
         content.addView(card, Ui.lp(this, Ui.MATCH, Ui.WRAP, l = 4, r = 4))
+
+        val sign = Ui.text(this, "Bu uygulama Gökhan Ergün tarafından yapılmıştır", 14f, Ui.GRAY)
+        sign.gravity = Gravity.CENTER
+        content.addView(sign, Ui.lp(this, Ui.MATCH, Ui.WRAP, t = 24, b = 8))
     }
 
     override fun onResume() {

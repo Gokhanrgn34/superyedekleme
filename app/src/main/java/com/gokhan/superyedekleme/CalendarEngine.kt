@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars as C
+import android.provider.CalendarContract.Events as E
 import android.util.JsonReader
 import android.util.JsonWriter
 import java.io.File
@@ -27,7 +29,6 @@ class CalendarEngine : Engine("takvim", "Takvimleri", "Takvimler", "Takvim", "js
 
     override suspend fun backup(ctx: Context, dest: File, p: Progress): Int {
         var n = 0
-        val E = CalendarContract.Events
         val proj = arrayOf(
             E.TITLE, E.DESCRIPTION, E.EVENT_LOCATION, E.DTSTART, E.DTEND,
             E.DURATION, E.EVENT_TIMEZONE, E.ALL_DAY, E.RRULE
@@ -59,7 +60,6 @@ class CalendarEngine : Engine("takvim", "Takvimleri", "Takvimler", "Takvim", "js
     }
 
     private fun targetCalendarId(ctx: Context): Long {
-        val C = CalendarContract.Calendars
         ctx.contentResolver.query(
             C.CONTENT_URI,
             arrayOf(C._ID),
@@ -70,7 +70,6 @@ class CalendarEngine : Engine("takvim", "Takvimleri", "Takvimler", "Takvim", "js
     }
 
     override suspend fun restore(ctx: Context, src: File, p: Progress): RestoreResult {
-        val E = CalendarContract.Events
         val cr = ctx.contentResolver
         val calId = targetCalendarId(ctx)
         val have = HashSet<String>()
